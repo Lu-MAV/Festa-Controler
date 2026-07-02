@@ -575,7 +575,8 @@ function App() {
       React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center"}},
         React.createElement("div",null,
           React.createElement("div",{style:{color:T.primaryLight,fontSize:11,fontWeight:700,letterSpacing:2,textTransform:"uppercase",marginBottom:2}},"🎉 Festa da"),
-          React.createElement("div",{style:{color:"#fff",fontSize:28,fontWeight:800}},"Lívia ✨")
+          React.createElement("div",{style:{color:"#fff",fontSize:28,fontWeight:800}},"Lívia ✨"),
+          React.createElement("div",{style:{color:T.primaryLight,fontSize:10,marginTop:2}},"versão 4")
         ),
         React.createElement("button",{onClick:loadAll,style:{background:"#fff",border:"none",borderRadius:12,padding:"8px 14px",display:"flex",alignItems:"center",gap:6,cursor:"pointer",color:T.primaryDark,fontSize:14,fontWeight:700}},
           "🔄 Sincronizar"
