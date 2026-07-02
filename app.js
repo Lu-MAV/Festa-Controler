@@ -3,40 +3,41 @@ const { useState, useEffect, useCallback } = React;
 const SUPABASE_URL = "https://nfuatpojarerrclrivyf.supabase.co";
 const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5mdWF0cG9qYXJlcnJjbHJpdnlmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA4NjE5MDcsImV4cCI6MjA5NjQzNzkwN30.7-GlhugtmU4WtE7LUSavZ_TD4yeuqByw7ITUvbU-jSk";
 
+async function dbFetch(url, options) {
+  const r = await fetch(url, options);
+  if (!r.ok) {
+    const txt = await r.text();
+    throw new Error(`Erro ${r.status}: ${txt.substring(0, 200)}`);
+  }
+  return r;
+}
+
 const db = {
   async get(table) {
-    try {
-      const r = await fetch(`${SUPABASE_URL}/rest/v1/${table}?order=created_at`, {
-        headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` }
-      });
-      return await r.json();
-    } catch(e) { return []; }
+    const r = await dbFetch(`${SUPABASE_URL}/rest/v1/${table}?order=created_at`, {
+      headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` }
+    });
+    return await r.json();
   },
   async insert(table, data) {
-    try {
-      await fetch(`${SUPABASE_URL}/rest/v1/${table}`, {
-        method: "POST",
-        headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json", Prefer: "return=minimal" },
-        body: JSON.stringify(data)
-      });
-    } catch(e) {}
+    await dbFetch(`${SUPABASE_URL}/rest/v1/${table}`, {
+      method: "POST",
+      headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json", Prefer: "return=minimal" },
+      body: JSON.stringify(data)
+    });
   },
   async update(table, id, data) {
-    try {
-      await fetch(`${SUPABASE_URL}/rest/v1/${table}?id=eq.${id}`, {
-        method: "PATCH",
-        headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json" },
-        body: JSON.stringify(data)
-      });
-    } catch(e) {}
+    await dbFetch(`${SUPABASE_URL}/rest/v1/${table}?id=eq.${id}`, {
+      method: "PATCH",
+      headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify(data)
+    });
   },
   async remove(table, id) {
-    try {
-      await fetch(`${SUPABASE_URL}/rest/v1/${table}?id=eq.${id}`, {
-        method: "DELETE",
-        headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` }
-      });
-    } catch(e) {}
+    await dbFetch(`${SUPABASE_URL}/rest/v1/${table}?id=eq.${id}`, {
+      method: "DELETE",
+      headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` }
+    });
   }
 };
 
@@ -121,16 +122,21 @@ function ConvidadosTab({guests,setGuests,loading}) {
     if(!form.name.trim()) return;
     setSaving(true);
     const data = {...form, age: form.age?Number(form.age):null};
-    if(editId) {
-      await db.update("guests",editId,data);
-      setGuests(g=>g.map(x=>x.id===editId?{...data,id:editId}:x));
-      setEditId(null);
-    } else {
-      const id = Date.now();
-      await db.insert("guests",{...data,id});
-      setGuests(g=>[...g,{...data,id}]);
+    try {
+      if(editId) {
+        await db.update("guests",editId,data);
+        setGuests(g=>g.map(x=>x.id===editId?{...data,id:editId}:x));
+        setEditId(null);
+      } else {
+        const id = Date.now();
+        await db.insert("guests",{...data,id});
+        setGuests(g=>[...g,{...data,id}]);
+      }
+      setForm(emptyG); setShowForm(false);
+    } catch(e) {
+      alert("❌ Não foi salvo na nuvem!\n\n" + e.message);
     }
-    setForm(emptyG); setShowForm(false); setSaving(false);
+    setSaving(false);
   };
 
   const startEdit = g => { setForm({...g,age:g.age||""}); setEditId(g.id); setShowForm(true); setShowImport(false); };
@@ -556,7 +562,9 @@ function App() {
       else { for(const x of defaultFin) await db.insert("financeiro",x); setFinanceiro(defaultFin); }
       if(Array.isArray(t)&&t.length>0) setTasks(t);
       else { for(const x of defaultTasks) await db.insert("tarefas",x); setTasks(defaultTasks); }
-    } catch(e){console.error(e);}
+    } catch(e){
+      alert("❌ Erro ao conectar com a nuvem!\n\n" + e.message);
+    }
     setLoading(false);
   },[]);
 
@@ -564,12 +572,14 @@ function App() {
 
   return React.createElement("div",{style:{minHeight:"100vh",background:T.bg,fontFamily:"system-ui,-apple-system,sans-serif",display:"flex",flexDirection:"column",maxWidth:480,margin:"0 auto"}},
     React.createElement("div",{style:{background:`linear-gradient(135deg,${T.primaryDark},${T.primary})`,padding:"20px 20px 16px",position:"sticky",top:0,zIndex:10}},
-      React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}},
+      React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center"}},
         React.createElement("div",null,
           React.createElement("div",{style:{color:T.primaryLight,fontSize:11,fontWeight:700,letterSpacing:2,textTransform:"uppercase",marginBottom:2}},"🎉 Festa da"),
           React.createElement("div",{style:{color:"#fff",fontSize:28,fontWeight:800}},"Lívia ✨")
         ),
-        React.createElement("button",{onClick:loadAll,title:"Sincronizar",style:{background:"rgba(255,255,255,0.2)",border:"none",borderRadius:50,width:36,height:36,display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",color:"#fff",fontSize:18,marginTop:4}},"🔄")
+        React.createElement("button",{onClick:loadAll,style:{background:"#fff",border:"none",borderRadius:12,padding:"8px 14px",display:"flex",alignItems:"center",gap:6,cursor:"pointer",color:T.primaryDark,fontSize:14,fontWeight:700}},
+          "🔄 Sincronizar"
+        )
       )
     ),
     React.createElement("div",{style:{flex:1,padding:"18px 14px 90px",overflowY:"auto"}},
