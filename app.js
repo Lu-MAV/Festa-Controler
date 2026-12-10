@@ -41,6 +41,14 @@ const db = {
       body: JSON.stringify(data)
     });
   },
+  async updateMany(table, ids, data) {
+    if (!ids.length) return;
+    await dbFetch(`${SUPABASE_URL}/rest/v1/${table}?id=in.(${ids.join(",")})`, {
+      method: "PATCH",
+      headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify(data)
+    });
+  },
   async remove(table, id) {
     await dbFetch(`${SUPABASE_URL}/rest/v1/${table}?id=eq.${id}`, {
       method: "DELETE",
@@ -352,8 +360,8 @@ function ResumoTab({guests,financeiro}) {
   const fmt = v=>v.toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
 
   const exportCSV = () => {
-    const h = ["Nome","Família","Tipo","Gênero","Idade","Status","Pagante","Obs"];
-    const rows = guests.map(g=>[g.name,g.family,g.type==="adulto"?"Adulto":"Criança",g.gender==="feminino"?"Feminino":"Masculino",g.age||"",g.confirmed,isPayer(g)?"Sim":"Não",g.notes||""]);
+    const h = ["Nome","Família","Tipo","Gênero","Idade","Status","Pagante","Save the date","Convite","Obs"];
+    const rows = guests.map(g=>[g.name,g.family,g.type==="adulto"?"Adulto":"Criança",g.gender==="feminino"?"Feminino":"Masculino",g.age||"",g.confirmed,isPayer(g)?"Sim":"Não",g.std_em?"Enviado "+fmtData(g.std_em):"Falta",g.convite_em?"Enviado "+fmtData(g.convite_em):"Falta",g.notes||""]);
     const csv = [h,...rows].map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(",")).join("\n");
     const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\uFEFF"+csv],{type:"text/csv;charset=utf-8;"}));a.download="convidados.csv";a.click();
   };
@@ -546,9 +554,139 @@ function FinanceiroTab({financeiro,setFinanceiro,loading}) {
 }
 
 // ── APP ───────────────────────────────────────────────────────────────
+// ── ENVIOS (Save the date / Convite) ─────────────────────────────────
+const ENVIO_TIPOS = {
+  std: { campo: "std_em", titulo: "Save the date", emoji: "📩" },
+  convite: { campo: "convite_em", titulo: "Convite", emoji: "💌" },
+};
+const fmtData = d => { try { return new Date(d).toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"}); } catch { return ""; } };
+
+function EnviosTab({guests,setGuests,loading}) {
+  const [tipo,setTipo] = useState("std");
+  const [filtro,setFiltro] = useState("faltam");
+  const [busy,setBusy] = useState(null);
+  const campo = ENVIO_TIPOS[tipo].campo;
+
+  // Agrupa por família; quem não tem família vira um grupo próprio
+  const grupos = {};
+  guests.forEach(g => {
+    const k = g.family && g.family.trim() ? g.family.trim() : g.name;
+    if (!grupos[k]) grupos[k] = [];
+    grupos[k].push(g);
+  });
+  const lista = Object.keys(grupos).sort((a,b)=>a.localeCompare(b,"pt-BR")).map(k => {
+    const membros = grupos[k];
+    const enviados = membros.filter(m => m[campo]).length;
+    const status = enviados===0 ? "falta" : enviados===membros.length ? "enviado" : "parcial";
+    const datas = membros.map(m=>m[campo]).filter(Boolean).sort();
+    return { k, membros, status, data: datas.length ? datas[datas.length-1] : null };
+  });
+
+  const totFam = lista.length;
+  const famEnviadas = lista.filter(f=>f.status==="enviado").length;
+  const famFaltam = totFam - famEnviadas;
+  const pessoasEnviadas = guests.filter(g=>g[campo]).length;
+
+  const filtrada = filtro==="todos" ? lista
+    : filtro==="enviados" ? lista.filter(f=>f.status==="enviado")
+    : lista.filter(f=>f.status!=="enviado");
+
+  const marcarFamilia = async (fam) => {
+    const marcar = fam.status !== "enviado";
+    const valor = marcar ? new Date().toISOString() : null;
+    const ids = fam.membros.filter(m => marcar ? !m[campo] : m[campo]).map(m=>m.id);
+    setBusy(fam.k);
+    try {
+      await db.updateMany("guests", ids, {[campo]: valor});
+      setGuests(gs => gs.map(g => ids.includes(g.id) ? {...g,[campo]:valor} : g));
+    } catch(e) {
+      alert("❌ Não foi salvo na nuvem!\n\n" + e.message);
+    }
+    setBusy(null);
+  };
+
+  const marcarPessoa = async (g) => {
+    const valor = g[campo] ? null : new Date().toISOString();
+    setBusy(g.id);
+    try {
+      await db.update("guests", g.id, {[campo]: valor});
+      setGuests(gs => gs.map(x => x.id===g.id ? {...x,[campo]:valor} : x));
+    } catch(e) {
+      alert("❌ Não foi salvo na nuvem!\n\n" + e.message);
+    }
+    setBusy(null);
+  };
+
+  const copiarFaltam = () => {
+    const nomes = lista.filter(f=>f.status!=="enviado").map(f=>"• "+f.k).join("\n");
+    const texto = `Falta enviar ${ENVIO_TIPOS[tipo].titulo} (${famFaltam}):\n${nomes}`;
+    const ok = () => alert("✅ Lista copiada! Agora é só colar onde quiser.");
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(texto).then(ok).catch(()=>prompt("Copie a lista:",texto));
+    else prompt("Copie a lista:",texto);
+  };
+
+  const corStatus = {enviado:T.green, parcial:T.gold, falta:T.muted};
+
+  return React.createElement("div",null,
+    React.createElement("h2",{style:{color:T.primaryDark,fontSize:20,marginBottom:14}},"💌 Envios"),
+
+    // Escolha do tipo
+    React.createElement("div",{style:{display:"flex",gap:8,marginBottom:12}},
+      Object.entries(ENVIO_TIPOS).map(([v,info]) =>
+        React.createElement("button",{key:v,onClick:()=>setTipo(v),style:{flex:1,padding:"10px 0",borderRadius:12,border:`2px solid ${tipo===v?T.primary:T.border}`,background:tipo===v?T.primaryLight:T.white,color:tipo===v?T.primaryDark:T.muted,fontSize:14,fontWeight:700,cursor:"pointer"}}, `${info.emoji} ${info.titulo}`)
+      )
+    ),
+
+    // Contadores
+    React.createElement("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:6,marginBottom:6}},
+      React.createElement(StatBox,{label:"Já enviado",value:famEnviadas,color:T.green}),
+      React.createElement(StatBox,{label:"Falta enviar",value:famFaltam,color:famFaltam?T.red:T.green}),
+      React.createElement(StatBox,{label:"Famílias",value:totFam,color:T.primaryDark}),
+    ),
+    React.createElement("div",{style:{fontSize:12,color:T.muted,textAlign:"center",marginBottom:10}},
+      `${pessoasEnviadas} de ${guests.length} pessoas já receberam`),
+    totFam>0 && React.createElement("div",{style:{background:T.border,borderRadius:10,height:8,marginBottom:14}},
+      React.createElement("div",{style:{width:`${(famEnviadas/totFam)*100}%`,background:T.green,height:"100%",borderRadius:10}})
+    ),
+
+    // Filtros + copiar
+    React.createElement("div",{style:{display:"flex",gap:5,marginBottom:12,flexWrap:"wrap",alignItems:"center"}},
+      [["faltam","⏳ Falta enviar"],["enviados","✅ Enviados"],["todos","Todos"]].map(([v,l])=>
+        React.createElement("button",{key:v,onClick:()=>setFiltro(v),style:{padding:"5px 12px",borderRadius:20,border:`1.5px solid ${filtro===v?T.primary:T.border}`,background:filtro===v?T.primary:"transparent",color:filtro===v?"#fff":T.muted,fontSize:12,fontWeight:600,cursor:"pointer"}},l)
+      ),
+      famFaltam>0 && React.createElement("button",{onClick:copiarFaltam,style:{marginLeft:"auto",padding:"5px 12px",borderRadius:20,border:`1.5px solid ${T.primaryDark}`,background:T.white,color:T.primaryDark,fontSize:12,fontWeight:700,cursor:"pointer"}},"📋 Copiar quem falta")
+    ),
+
+    React.createElement("div",{style:{fontSize:11,color:T.muted,marginBottom:10}},"Toque no quadradinho para marcar a família toda. Toque num nome para marcar só aquela pessoa."),
+
+    loading ? React.createElement(Spin,null) :
+    filtrada.length===0 ? React.createElement(Empty,{text: filtro==="faltam" && totFam>0 ? "Tudo enviado! 🎉" : "Ninguém aqui"}) :
+    filtrada.map(f =>
+      React.createElement("div",{key:f.k,style:{background:T.white,borderRadius:14,border:`1px solid ${f.status==="enviado"?T.green:T.border}`,padding:"12px 14px",marginBottom:8,display:"flex",gap:12,alignItems:"flex-start",opacity:busy===f.k?0.5:1}},
+        React.createElement("button",{onClick:()=>marcarFamilia(f),disabled:busy!==null,style:{width:30,height:30,borderRadius:8,border:`2px solid ${corStatus[f.status]}`,background:f.status==="enviado"?T.green:f.status==="parcial"?T.goldLight||"#F5E6C8":"transparent",color:"#fff",fontSize:16,fontWeight:800,cursor:"pointer",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center"}},
+          f.status==="enviado"?"✓":f.status==="parcial"?React.createElement("span",{style:{color:T.gold}},"–"):""),
+        React.createElement("div",{style:{flex:1}},
+          React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}},
+            React.createElement("span",{style:{fontWeight:700,fontSize:15,color:T.text}},f.k),
+            f.status!=="falta" && f.data && React.createElement("span",{style:{fontSize:11,color:corStatus[f.status],fontWeight:700,whiteSpace:"nowrap"}},
+              (f.status==="parcial"?"parcial · ":"enviado ")+fmtData(f.data))
+          ),
+          React.createElement("div",{style:{display:"flex",flexWrap:"wrap",gap:5,marginTop:6}},
+            f.membros.map(m =>
+              React.createElement("button",{key:m.id,onClick:()=>marcarPessoa(m),disabled:busy!==null,style:{padding:"3px 9px",borderRadius:12,border:`1px solid ${m[campo]?T.green:T.border}`,background:m[campo]?T.greenLight:T.bg,color:m[campo]?T.green:T.muted,fontSize:11,fontWeight:600,cursor:"pointer",textDecoration:m.confirmed==="recusado"?"line-through":"none"}},
+                (m[campo]?"✓ ":"")+m.name)
+            )
+          )
+        )
+      )
+    )
+  );
+}
+
 const TABS = [
   {id:"convidados",label:"Convidados",emoji:"👥"},
   {id:"familias",label:"Famílias",emoji:"👨‍👩‍👧"},
+  {id:"envios",label:"Envios",emoji:"💌"},
   {id:"resumo",label:"Resumo",emoji:"📊"},
   {id:"tarefas",label:"Tarefas",emoji:"✅"},
   {id:"financeiro",label:"Finanças",emoji:"💰"},
@@ -584,7 +722,7 @@ function App() {
         React.createElement("div",null,
           React.createElement("div",{style:{color:T.primaryLight,fontSize:11,fontWeight:700,letterSpacing:2,textTransform:"uppercase",marginBottom:2}},"🎉 Festa da"),
           React.createElement("div",{style:{color:"#fff",fontSize:28,fontWeight:800}},"Lívia ✨"),
-          React.createElement("div",{style:{color:T.primaryLight,fontSize:10,marginTop:2}},"versão 5")
+          React.createElement("div",{style:{color:T.primaryLight,fontSize:10,marginTop:2}},"versão 6")
         ),
         React.createElement("button",{onClick:loadAll,style:{background:"#fff",border:"none",borderRadius:12,padding:"8px 14px",display:"flex",alignItems:"center",gap:6,cursor:"pointer",color:T.primaryDark,fontSize:14,fontWeight:700}},
           "🔄 Sincronizar"
@@ -594,6 +732,7 @@ function App() {
     React.createElement("div",{style:{flex:1,padding:"18px 14px 90px",overflowY:"auto"}},
       tab==="convidados" && React.createElement(ConvidadosTab,{guests,setGuests,loading}),
       tab==="familias" && React.createElement(FamiliasTab,{guests,setGuests}),
+      tab==="envios" && React.createElement(EnviosTab,{guests,setGuests,loading}),
       tab==="resumo" && React.createElement(ResumoTab,{guests,financeiro}),
       tab==="tarefas" && React.createElement(TarefasTab,{tasks,setTasks,loading}),
       tab==="financeiro" && React.createElement(FinanceiroTab,{financeiro,setFinanceiro,loading}),
